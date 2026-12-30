@@ -1,4 +1,7 @@
 {
 	"extends": "@earendil-works/pi-roam/tsconfig.plugin.json",
+	"compilerOptions": {
+		"rootDirs": ["api", "test/fake-director/auto-effort"]
+	},
 	"include": ["*.ts", "*.tsx", "vendor/**/*", "test/**/*"]
 }

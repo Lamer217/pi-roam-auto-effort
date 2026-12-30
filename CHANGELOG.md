@@ -1,3 +1,9 @@
+## [0.9.1]
+
+### Fixed
+
+- Installs from GitHub: 0.9.0 was refused because of a link in its tests.
+
 ## [0.9.0]
 
 ### Added

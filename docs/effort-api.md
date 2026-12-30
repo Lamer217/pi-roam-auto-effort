@@ -4,7 +4,7 @@
 
 ## Bind it
 
-Copy `api/` whole into the consuming plugin (`auto-effort/` in `test/fake-director`). Its files import only Pi Roam's entry points, so the copy builds and loads by itself. Pi Roam matches the two copies by name and version (`lamer217.auto-effort.work` v3, `lamer217.auto-effort.drafts` v1, and the page context `lamer217.auto-effort.draft`), never by module, so load order is free.
+Copy `api/` whole into the consuming plugin (as `auto-effort/`, which is where `test/fake-director` imports it from; the tests make that copy). Its files import only Pi Roam's entry points, so the copy builds and loads by itself. Pi Roam matches the two copies by name and version (`lamer217.auto-effort.work` v3, `lamer217.auto-effort.drafts` v1, and the page context `lamer217.auto-effort.draft`), never by module, so load order is free.
 
 - `requires` stays as it is in both plugins: a requirement would tie their switches together.
 - A changed shape or meaning in `api/contract.*.ts` gets a new registry version. A copy of the older version then reads as absent, so update the copy in the same rollout.

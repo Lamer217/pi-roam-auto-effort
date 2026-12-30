@@ -6,6 +6,7 @@ import {
 	cpSync,
 	existsSync,
 	globSync,
+	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
@@ -93,11 +94,22 @@ export const directorPlugin = () => {
 /** A test-only model provider: see its `worker.ts`. */
 export const WIRE = installed(fileURLToPath(new URL("./wire-provider/", import.meta.url)));
 
-/** Another plugin that uses Auto effort where it is there; its `auto-effort/` is a copy of `api/`, here a link to it. */
-export const DIRECTOR = installed(fileURLToPath(new URL("./fake-director/", import.meta.url)));
+/**
+ * The fake director with its `auto-effort/`, today's `api/` with `change` made to each file. The copy is made here, as a
+ * second one in the repository could fall behind, and Pi refuses to install a repository with a link in it. The types of
+ * the imports come from `api/` by the `rootDirs` in tsconfig.json.
+ */
+function fakeDirector(change: (text: string) => string = (text) => text): string {
+	const folder = installed(fileURLToPath(new URL("./fake-director/", import.meta.url)));
+	const api = fileURLToPath(new URL("../api/", import.meta.url));
+	mkdirSync(join(folder, "auto-effort"));
+	for (const file of readdirSync(api))
+		writeFileSync(join(folder, "auto-effort", file), change(readFileSync(join(api, file), "utf8")));
+	return folder;
+}
+
+/** Another plugin that uses Auto effort where it is there. */
+export const DIRECTOR = fakeDirector();
 
 /** That plugin with the contract of Auto effort 0.8, from before it was renamed. */
-export const directorBefore = () =>
-	installed(fileURLToPath(new URL("./fake-director/", import.meta.url)), (file, text) =>
-		file.startsWith("auto-effort/") ? text.replaceAll("lamer217.auto-effort", "roam.auto-effort") : text,
-	);
+export const directorBefore = () => fakeDirector((text) => text.replaceAll("lamer217.auto-effort", "roam.auto-effort"));

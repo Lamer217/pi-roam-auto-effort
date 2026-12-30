@@ -21,7 +21,7 @@ pi-roam plugin install git:github.com/Lamer217/pi-roam-auto-effort
 That follows the repository. To stay on one version, name its tag:
 
 ```sh
-pi-roam plugin install git:github.com/Lamer217/pi-roam-auto-effort@v0.9.0
+pi-roam plugin install git:github.com/Lamer217/pi-roam-auto-effort@v0.9.1
 ```
 
 Or from npm:
