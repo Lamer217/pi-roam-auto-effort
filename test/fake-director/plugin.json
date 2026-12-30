@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "roam.fake-director",
+	"version": "0.0.1",
+	"title": "Fake director",
+	"description": "Starts subagents on Auto through Auto effort's contract, which it has a copy of and does not require.",
+	"icon": "call_split",
+	"requires": ["pi.providers", "pi.subagents"]
+}

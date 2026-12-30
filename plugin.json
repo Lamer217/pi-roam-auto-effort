@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "lamer217.auto-effort",
+	"version": "0.9.0",
+	"title": "Auto effort",
+	"description": "An Auto thinking level: a judge picks the level that fits each message.",
+	"icon": "auto_awesome",
+	"requires": ["pi.harness", "pi.providers", "pi.sessions", "pi.transcript"]
+}

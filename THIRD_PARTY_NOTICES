@@ -1,0 +1,21 @@
+Pi Roam 1.12.0 (npm @earendil-works/pi-roam), Copyright (c) 2026 Earendil Inc., MIT: LICENSES/EARENDIL-MIT.txt
+Copied into vendor/ from plugins/providers/: model-picker.tsx (with parts added for Auto), model-list.ts, model-offer.ts,
+model-picker.module.css, return-focus.ts, search.ts, thinking-levels.ts; and from plugins/transcript/: column.tsx,
+column.module.css. test/rules.test.ts has the originals' sha256.
+
+OMP 19.8.14 (github.com/can1357/oh-my-pi, tag v19.8.14, commit b5d5c0788df0edc83b960a1765eae2158de9b53e),
+Copyright (c) 2025 Mario Zechner, Copyright (c) 2025-2026 Can Bölük, Copyright (c) 2026 Stencil Labs, Inc., MIT:
+LICENSES/OMP-MIT.txt
+Copied, with what is left out or changed named in each file's head:
+- vendor/omp-rubric.ts from packages/coding-agent/src/prompts/judge/auto-thinking.json: the "level" question, without
+  its clause and criteria for Max.
+- vendor/omp-message.ts from packages/coding-agent/src/tiny/message-preproc.ts: the cleaning of a message, without the
+  options and parts only titles use; its pattern for terminal control sequences is new, in place of Bun.stripANSI.
+- vendor/omp-text-judge.ts from packages/ai/src/judgment/text.ts and its templates text-judge.md, text-judge-state.md
+  and text-judge-retry.md: the words a chat model is asked in, for one question that is a choice; its reading of the
+  reply is stricter.
+- test/omp.test.ts: the vectors that apply from packages/coding-agent/test/tiny-text.test.ts and
+  packages/coding-agent/test/auto-thinking-classifier.test.ts.
+Written anew after its described behaviour, no code copied: levels.ts and autoLevels in api/effort.ts
+(packages/coding-agent/src/thinking/levels.ts, src/session/model-controls.ts), judge.ts
+(src/auto-thinking/classifier.ts, src/config/model-settings.ts) and chat-judge.ts (packages/ai/src/judgment/chat.ts).
