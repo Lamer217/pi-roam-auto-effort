@@ -34,20 +34,24 @@ function installed(source: string, change: (file: string, text: string) => strin
 export const PLUGIN = installed(fileURLToPath(new URL("../", import.meta.url)));
 
 /**
- * An install of the plugin that is updated in place: `today` puts today's version in its folder and `back` the old one,
- * each for the next Apply or restart.
+ * An install of the plugin that is updated in place: `today` puts today's version in its folder, `back` the old one and
+ * `put` the version in a folder (one here, or any by its path), each for the next Apply or restart.
  */
-export type Install = { readonly folder: string; readonly today: () => void; readonly back: () => void };
+export type Install = {
+	readonly folder: string;
+	readonly today: () => void;
+	readonly back: () => void;
+	readonly put: (version: string) => void;
+};
 
 /** An install at an `old` version (a folder here). */
 export const updatable = (old: string): Install => {
-	const source = fileURLToPath(new URL(old, import.meta.url));
-	const folder = installed(source);
-	const put = (from: string) => {
+	const folder = installed(fileURLToPath(new URL(old, import.meta.url)));
+	const put = (version: string) => {
 		for (const name of readdirSync(folder)) rmSync(join(folder, name), { recursive: true });
-		cpSync(from, folder, { recursive: true });
+		cpSync(fileURLToPath(new URL(version, import.meta.url)), folder, { recursive: true });
 	};
-	return { folder, today: () => put(PLUGIN), back: () => put(source) };
+	return { folder, today: () => put(PLUGIN), back: () => put(old), put };
 };
 
 const ANSWER = Symbol.for("lamer217.auto-effort.test.answer");
@@ -61,6 +65,23 @@ export const answeringAfter = (answer: Promise<void>) => {
 		const asked = "if (!(await settingsOf(ctx)).newChats.value)";
 		assert.ok(text.includes(asked), "the server's answer is where it was");
 		return text.replace(asked, `await Reflect.get(globalThis, Symbol.for("${ANSWER.description}"));\n${asked}`);
+	});
+};
+
+let imports = 0;
+
+/**
+ * The plugin whose import of the settings of 0.9.1 calls `halfway`, each time it is made, after it wrote the values and
+ * before it writes that it did: it waits for it, and stops there where that rejects.
+ */
+export const importingWith = (halfway: () => Promise<void>) => {
+	const called = `lamer217.auto-effort.test.halfway-${imports++}`;
+	Object.assign(globalThis, { [Symbol.for(called)]: halfway });
+	return installed(fileURLToPath(new URL("../", import.meta.url)), (file, text) => {
+		if (file !== "settings-store.ts") return text;
+		const marked = "await imported.change(";
+		assert.ok(text.includes(marked), "the import is marked where it was");
+		return text.replace(marked, `await Reflect.get(globalThis, Symbol.for("${called}"))();\n${marked}`);
 	});
 };
 

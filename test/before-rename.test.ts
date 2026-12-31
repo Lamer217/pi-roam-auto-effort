@@ -1,8 +1,13 @@
 // What an install of `roam.auto-effort`, the plugin's name up to 0.8, keeps once it is updated: the settings and Auto's
 // state in its conversations, both stored by the old version's own definitions (settings-v1 to settings-v3, state-v1,
-// state-v2) in the store today's plugin then opens. Nothing of the old name may change, so that it can be read again.
+// state-v2) in the store today's plugin then opens. The settings go on under the old name, so 0.8 can read them again;
+// what 0.9.0 and 0.9.1 stored of them under the new one (settings-renamed) is taken over once. The conversations' state
+// under the old name never changes.
 
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it } from "node:test";
 import {
 	type Ctx,
@@ -18,19 +23,22 @@ import {
 	type ModelChoice,
 } from "@earendil-works/pi-roam/v1/harness";
 import type { ProviderId } from "@earendil-works/pi-roam/v1/providers";
-import { ids, owner, type TestServer, testServer } from "@earendil-works/pi-roam/v1/testing";
+import { ids, owner, person, type TestServer, testServer, thingsStore } from "@earendil-works/pi-roam/v1/testing";
 import { AssistantEntry, type ConversationId, configure, type EntryId } from "@earendil-works/pi-roam/v1/worker";
-import type { JudgeChoice } from "../contract.ts";
+import { AutoSettings, type JudgeChoice } from "../contract.ts";
+import { autoPlugin } from "../plugin.ts";
+import { Stored } from "../settings-store.ts";
 import { AutoDoc, type AutoState, LentDoc } from "../state.ts";
 import { carryOver, type Stores } from "../state-before.ts";
-import { type Install, updatable } from "./plugins.ts";
+import { type Install, importingWith, PLUGIN, updatable } from "./plugins.ts";
+import { AutoSettings as SettingsRenamed } from "./settings-renamed/contract.ts";
 import { AutoSettings as SettingsV1 } from "./settings-v1/contract.ts";
 import { AutoSettings as SettingsV2 } from "./settings-v2/contract.ts";
 import { AutoSettings as SettingsV3 } from "./settings-v3/contract.ts";
 import { AutoDoc as AutoDocV1, type AutoState as AutoStateV1 } from "./state-v1.ts";
 import { AutoDoc as AutoDocV2, type AutoState as AutoStateV2, LentDoc as LentDocV1 } from "./state-v2.ts";
 import { levelIn } from "./wire.ts";
-import { DEEPSEEK, MAIN, onSettings, setJudge, setNewChats, settingsAt, World } from "./world.ts";
+import { DEEPSEEK, MAIN, settingsAt, World } from "./world.ts";
 
 type Settings = readonly [newChats: boolean, judge: JudgeChoice | null];
 
@@ -38,167 +46,376 @@ const PROVIDER = "00000000-0000-7000-8000-000000000001" as ProviderId;
 const CLASSIFIER = { provider: PROVIDER, model: ids.model("jev-latest") };
 const CHAT = { type: "chat", provider: PROVIDER, model: ids.model("claude-haiku-4-5") } as const;
 
-describe("the settings from before the rename", () => {
-	/** An install at `old`, with what `choose` sets there; closed after `work`, without a failure reported. */
-	const installed = async <K extends typeof SettingsV1 | typeof SettingsV2 | typeof SettingsV3>(
-		old: string,
-		Kind: K,
-		choose: (settings: Reference<K["contract"]>, ctx: Ctx<PiRoamPrincipal>) => Promise<unknown>,
-		work: (install: {
-			server: () => TestServer;
-			/** Today's version in the old one's place, in one Apply. */
-			update: () => Promise<void>;
-			restart: () => Promise<void>;
-			/** Runs `read` on what the old version, started again on the store for it, has. */
-			asBefore: <T>(read: (settings: Reference<K["contract"]>) => T) => Promise<T>;
-		}) => Promise<void>,
-	) => {
-		const plugin = updatable(old);
-		let server = await testServer({ plugins: [plugin.folder] }, context);
-		const onOld = async <T>(use: (settings: Reference<K["contract"]>, ctx: Ctx<PiRoamPrincipal>) => Promise<T>) => {
-			const at = await settingsAt(server, Kind.name);
-			const client = await server.client(await owner(server, context), context);
-			return client.root(
-				async (ctx) => use((await ctx.get(Kind.contract, at as never)) as Reference<K["contract"]>, ctx),
-				context,
-			);
-		};
-		const restart = async () => {
-			assert.deepEqual(server.errors, []);
-			server = await server.restart(context);
-		};
+type AnySettings =
+	| typeof SettingsV1
+	| typeof SettingsV2
+	| typeof SettingsV3
+	| typeof SettingsRenamed
+	| typeof AutoSettings;
+
+const V08 = "./settings-v3/";
+const V091 = "./settings-renamed/";
+/** The settings' kind and value, up to 0.8 and today. */
+const KIND = "roam.auto-effort.settings";
+const VALUES = "roam.auto-effort.values";
+/** Those of 0.9.0 and 0.9.1, and what says that their value was taken over. */
+const RENAMED_KIND = "lamer217.auto-effort.settings";
+const RENAMED_VALUES = "lamer217.auto-effort.values";
+const IMPORTED = "lamer217.auto-effort.legacy-import";
+
+/** A server with the plugin at version `first` (a folder here, or its path), which `apply` and `restart` can change. */
+class Pi {
+	readonly #plugin: Install;
+	#server: TestServer;
+	private constructor(plugin: Install, server: TestServer) {
+		this.#plugin = plugin;
+		this.#server = server;
+	}
+
+	/** Runs `work` on one, closed afterwards; no failure may be reported but one that has `expected` in it. */
+	static async at(first: string, work: (pi: Pi) => Promise<void>, expected?: string): Promise<void> {
+		const plugin = updatable(first);
+		const pi = new Pi(plugin, await testServer({ plugins: [plugin.folder] }, context));
 		try {
-			await onOld(choose);
-			await work({
-				server: () => server,
-				update: async () => {
-					plugin.today();
-					await server.apply(context);
-				},
-				restart,
-				asBefore: async (read) => {
-					plugin.back();
-					await restart();
-					const found = await onOld(async (settings) => read(settings));
-					plugin.today();
-					await restart();
-					return found;
-				},
-			});
-			assert.deepEqual(server.errors, []);
+			await work(pi);
+			pi.#clean(expected);
 		} finally {
-			await server.close(context);
+			await pi.#server.close(context);
 		}
-	};
-	const now = async (server: TestServer) =>
-		onSettings(server, await owner(server, context), async (settings): Promise<Settings> => {
-			const read = withTicks(settings, "read")!;
+	}
+	#clean(expected?: string) {
+		const failed = this.errors().filter((error) => expected === undefined || !error.includes(expected));
+		assert.deepEqual(failed, []);
+	}
+	errors(): string[] {
+		return this.#server.errors.map((each) =>
+			JSON.stringify(each, (_key, value) => (value instanceof Error ? value.message : value)),
+		);
+	}
+
+	/** One Apply, with `version` in the place of the one before. */
+	async apply(version = PLUGIN): Promise<void> {
+		this.#plugin.put(version);
+		await this.#server.apply(context);
+	}
+	/** Stops Pi and starts it again, with `version` where one is given. */
+	async restart(version?: string, expected?: string): Promise<void> {
+		this.#clean(expected);
+		if (version !== undefined) this.#plugin.put(version);
+		this.#server = await this.#server.restart(context);
+	}
+
+	/** Runs `use` on the settings of the version that runs, whose kind is `Kind`, as the owner. */
+	async on<K extends AnySettings, T>(
+		Kind: K,
+		use: (settings: Reference<K["contract"]>, ctx: Ctx<PiRoamPrincipal>) => Promise<T>,
+	): Promise<T> {
+		const at = await settingsAt(this.#server, Kind.name);
+		const client = await this.#server.client(await owner(this.#server, context), context);
+		return client.root(
+			async (ctx) => use((await ctx.get(Kind.contract, at as never)) as Reference<K["contract"]>, ctx),
+			context,
+		);
+	}
+	values(Kind: typeof AutoSettings | typeof SettingsV3 | typeof SettingsRenamed = AutoSettings): Promise<Settings> {
+		return this.on(Kind, async (settings) => {
+			const read = withTicks(settings as Reference<typeof AutoSettings.contract>, "read")!;
 			return [read.newChats.value, read.judge.value];
 		});
-	const switched = async (server: TestServer, on: boolean) => setNewChats(server, await owner(server, context), on);
+	}
+	async set(
+		to: { readonly newChats?: boolean; readonly judge?: JudgeChoice | null },
+		Kind: typeof AutoSettings | typeof SettingsV3 | typeof SettingsRenamed = AutoSettings,
+	): Promise<void> {
+		await this.on(Kind, async (settings, ctx) => {
+			const edit = withTicks(settings as Reference<typeof AutoSettings.contract>, "edit")!;
+			if (to.newChats !== undefined) await edit.setNewChats({ on: to.newChats }, ctx);
+			if (to.judge !== undefined) await edit.setJudge({ judge: to.judge }, ctx);
+		});
+	}
 
-	it("of 0.1 count at once, and the first change starts from them", () =>
-		installed(
-			"./settings-v1/",
-			SettingsV1,
-			(settings, ctx) => withTicks(settings, "edit")!.setNewChats({ on: true }, ctx),
-			async ({ server, update, restart, asBefore }) => {
-				await update();
-				assert.deepEqual(await now(server()), [true, null]);
-				await restart();
-				assert.deepEqual(await now(server()), [true, null]);
-				await switched(server(), false);
-				assert.deepEqual(await now(server()), [false, null]);
-				assert.equal(await asBefore((settings) => withTicks(settings, "read")!.newChats.value), true);
-				assert.deepEqual(await now(server()), [false, null]);
-			},
-		));
+	/** The plugin's settings things there are of `kind`, each with the roles given on it. */
+	async rows(kind: string) {
+		const store = await thingsStore(this.#server.host, context);
+		const places = (await store.placesIn(store.pi, context)).filter((place) => place.kind === kind);
+		return Promise.all(
+			places.map(async ({ thing }) => ({
+				row: await store.thing(thing, context),
+				roles: await store.rolesAt(thing, context),
+			})),
+		);
+	}
+	/** Someone new, whose only role is one on the settings of `Kind` themselves. */
+	async share(Kind: AnySettings): Promise<void> {
+		const { workspace, thing } = await settingsAt(this.#server, Kind.name);
+		const by = { kind: "person", person: (await owner(this.#server, context)).person } as const;
+		const party = { kind: "person", person: (await person(this.#server, { name: "Pat" }, context)).person } as const;
+		const store = await thingsStore(this.#server.host, context);
+		await store.setRole({ workspace, thing, party, role: "editor", source: { kind: "manual" }, by }, context);
+	}
+	/** The stored documents named `name`, as they are on disk: the thing they are of, their version and their value. */
+	documents(name: string) {
+		const folder = join(this.#server.dataDir, "server");
+		return readdirSync(folder)
+			.filter((file) => file.endsWith(".sqlite"))
+			.flatMap((file) => {
+				const db = new DatabaseSync(join(folder, file), { readOnly: true });
+				try {
+					if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'chord_documents'").get() === undefined)
+						return [];
+					return db
+						.prepare(
+							`SELECT d.key, d.version, d.revision, r.content FROM chord_documents d
+							JOIN chord_revisions r ON r.document_id = d.id WHERE d.kind = ? AND d.retired_at IS NULL`,
+						)
+						.all(name)
+						.map((row) => ({ ...row }) as { key: string; version: number; revision: number; content: unknown });
+				} finally {
+					db.close();
+				}
+			});
+	}
+}
 
-	it("of 0.2 to 0.6 keep the judge as a classifier through a change of the switch", () =>
-		installed(
-			"./settings-v2/",
-			SettingsV2,
-			async (settings, ctx) => {
+describe("the settings from before the rename", () => {
+	const versions = (pi: Pi, name: string) => pi.documents(name).map(({ version }) => version);
+	/**
+	 * Updates `pi` from before the rename in one Apply, and checks that it has the settings `expected`, in the same thing
+	 * with the same roles and no other. They can then be changed, and 0.8 sees that when it is back.
+	 */
+	const keeps = async (pi: Pi, expected: Settings) => {
+		await pi.share(SettingsV3);
+		const before = await pi.rows(KIND);
+		assert.equal(before.length, 1);
+		assert.ok(before[0]!.roles.some(({ role }) => role === "editor"));
+		const same = async () => assert.deepEqual([await pi.rows(KIND), await pi.rows(RENAMED_KIND)], [before, []]);
+
+		await pi.apply();
+		assert.deepEqual(await pi.values(), expected);
+		await same();
+		await pi.apply();
+		await pi.restart();
+		assert.deepEqual(await pi.values(), expected);
+		await same();
+
+		await pi.set({ newChats: !expected[0] });
+		assert.deepEqual(await pi.values(), [!expected[0], expected[1]], "the other one stays");
+		await pi.restart();
+		assert.deepEqual(await pi.values(), [!expected[0], expected[1]]);
+		assert.deepEqual(versions(pi, VALUES), [3]);
+		assert.deepEqual([pi.documents(RENAMED_VALUES), pi.documents(IMPORTED)], [[], []]);
+
+		await pi.restart(V08);
+		assert.deepEqual(await pi.values(SettingsV3), [!expected[0], expected[1]], "0.8 has what was set since");
+		await same();
+		await pi.set({ newChats: expected[0], judge: CHAT }, SettingsV3);
+		await pi.apply();
+		assert.deepEqual(await pi.values(), [expected[0], CHAT], "and today's what was set in 0.8 then");
+		await pi.set({ judge: null });
+		await pi.apply(V08);
+		assert.deepEqual(await pi.values(SettingsV3), [expected[0], null]);
+		await same();
+	};
+
+	it("of 0.1 stay", () =>
+		Pi.at("./settings-v1/", async (pi) => {
+			await pi.on(SettingsV1, (settings, ctx) => withTicks(settings, "edit")!.setNewChats({ on: true }, ctx));
+			assert.deepEqual(versions(pi, VALUES), [1]);
+			await keeps(pi, [true, null]);
+		}));
+
+	it("of 0.2 to 0.6 stay, with the judge as a classifier", () =>
+		Pi.at("./settings-v2/", async (pi) => {
+			await pi.on(SettingsV2, async (settings, ctx) => {
 				const edit = withTicks(settings, "edit")!;
 				await edit.setNewChats({ on: true }, ctx);
 				await edit.setJudge({ judge: CLASSIFIER }, ctx);
-			},
-			async ({ server, update, restart, asBefore }) => {
-				const judge = { type: "classifier", ...CLASSIFIER } as const;
-				await update();
-				assert.deepEqual(await now(server()), [true, judge]);
-				await switched(server(), false);
-				assert.deepEqual(await now(server()), [false, judge]);
-				await restart();
-				assert.deepEqual(await now(server()), [false, judge]);
-				const before = await asBefore((settings) => {
-					const read = withTicks(settings, "read")!;
-					return [read.newChats.value, read.judge.value];
-				});
-				assert.deepEqual(before, [true, CLASSIFIER]);
-			},
-		));
+			});
+			assert.deepEqual(versions(pi, VALUES), [2]);
+			await keeps(pi, [true, { type: "classifier", ...CLASSIFIER }]);
+		}));
 
-	it("of 0.2 to 0.6 keep the default judge", () =>
-		installed(
-			"./settings-v2/",
-			SettingsV2,
-			(settings, ctx) => withTicks(settings, "edit")!.setNewChats({ on: true }, ctx),
-			async ({ server, update }) => {
-				await update();
-				assert.deepEqual(await now(server()), [true, null]);
-			},
-		));
+	it("of 0.2 to 0.6 stay, with the default judge", () =>
+		Pi.at("./settings-v2/", async (pi) => {
+			await pi.on(SettingsV2, (settings, ctx) => withTicks(settings, "edit")!.setNewChats({ on: true }, ctx));
+			await keeps(pi, [true, null]);
+		}));
 
 	for (const [name, judge] of [
 		["a chat model", CHAT],
 		["a classifier", { type: "classifier", ...CLASSIFIER }],
 		["the default judge", null],
 	] as const)
-		it(`of 0.7 and 0.8 keep ${name}, and once something is set today, that counts alone`, () =>
-			installed(
-				"./settings-v3/",
-				SettingsV3,
-				async (settings, ctx) => {
-					const edit = withTicks(settings, "edit")!;
-					await edit.setNewChats({ on: true }, ctx);
-					await edit.setJudge({ judge }, ctx);
-				},
-				async ({ server, update, restart, asBefore }) => {
-					const before = () =>
-						asBefore((settings) => {
-							const read = withTicks(settings, "read")!;
-							return [read.newChats.value, read.judge.value];
-						});
-					await update();
-					assert.deepEqual(await now(server()), [true, judge]);
-					await server().apply(context);
-					await restart();
-					await restart();
-					assert.deepEqual(await now(server()), [true, judge]);
-					assert.deepEqual(await before(), [true, judge], "the old ones are as they were");
+		it(`of 0.7 and 0.8 stay, with ${name}`, () =>
+			Pi.at(V08, async (pi) => {
+				await pi.set({ newChats: true, judge }, SettingsV3);
+				await keeps(pi, [true, judge]);
+			}));
 
-					// The default judge, which leaves the switch, then the defaults of a new install: both are choices now.
-					await setJudge(server(), await owner(server(), context), null);
-					assert.deepEqual(await now(server()), [true, null]);
-					await switched(server(), false);
-					await restart();
-					assert.deepEqual(await now(server()), [false, null]);
-					assert.deepEqual(await before(), [true, judge], "and still are");
-					assert.deepEqual(await now(server()), [false, null]);
-				},
-			));
+	it("nobody ever touched are the defaults", () => Pi.at(V08, (pi) => keeps(pi, [false, null])));
 
-	it("nobody ever touched are today's defaults", () =>
-		installed(
-			"./settings-v3/",
-			SettingsV3,
-			async () => {},
-			async ({ server, update }) => {
-				await update();
-				assert.deepEqual(await now(server()), [false, null]);
+	it("are those of a new install, of the same names", () =>
+		Pi.at(PLUGIN, async (pi) => {
+			assert.deepEqual(await pi.values(), [false, null]);
+			const rows = await pi.rows(KIND);
+			assert.deepEqual([rows.map(({ row }) => row!.name), await pi.rows(RENAMED_KIND)], [["Auto effort"], []]);
+			await pi.set({ newChats: true });
+			assert.deepEqual(versions(pi, VALUES), [3]);
+			await pi.restart(V08);
+			assert.deepEqual(await pi.values(SettingsV3), [true, null]);
+			assert.deepEqual(await pi.rows(KIND), rows);
+		}));
+
+	it("keep their names and versions, as an install finds them by these", () => {
+		assert.deepEqual(
+			{
+				plugin: autoPlugin.id("x"),
+				kind: [AutoSettings.name, AutoSettings.contract.version],
+				value: [Stored.name, Stored["~owner"].Values.version],
 			},
-		));
+			{
+				plugin: "lamer217.auto-effort.x",
+				kind: ["roam.auto-effort.settings", 3],
+				value: ["roam.auto-effort.values", 3],
+			},
+		);
+	});
+});
+
+describe("the settings of 0.9.0 and 0.9.1", () => {
+	/** 0.8 with Auto on and a chat model as the judge, updated to 0.9.1. */
+	const from08 = async (pi: Pi) => {
+		await pi.set({ newChats: true, judge: CHAT }, SettingsV3);
+		await pi.share(SettingsV3);
+		await pi.apply(V091);
+		assert.deepEqual(await pi.values(SettingsRenamed), [true, CHAT]);
+	};
+	/** What 0.9.1 left under the new name. */
+	const left = async (pi: Pi) => [await pi.rows(RENAMED_KIND), pi.documents(RENAMED_VALUES)];
+	const marks = (pi: Pi) => pi.documents(IMPORTED).map(({ key }) => key);
+
+	for (const [name, set, expected] of [
+		["the switch turned off", { newChats: false }, [false, CHAT]],
+		["the default judge chosen again", { judge: null }, [true, null]],
+		[
+			"another judge",
+			{ judge: { type: "classifier", ...CLASSIFIER } },
+			[true, { type: "classifier", ...CLASSIFIER }],
+		],
+	] as const)
+		it(`count over those of 0.8 once: ${name}`, () =>
+			Pi.at(V08, async (pi) => {
+				await from08(pi);
+				await pi.set(set, SettingsRenamed);
+				await pi.share(SettingsRenamed);
+				const [row, renamed] = [await pi.rows(KIND), await left(pi)];
+
+				await pi.apply();
+				assert.deepEqual(await pi.values(), expected);
+				assert.deepEqual(await pi.rows(KIND), row, "the thing of 0.8, with its own roles alone");
+				assert.deepEqual(await left(pi), renamed);
+				const sources = (await pi.rows(RENAMED_KIND)).map(({ row }) => row!.thing);
+				assert.equal(sources.length, 1);
+				assert.deepEqual(marks(pi), sources);
+
+				await pi.set({ newChats: !expected[0], judge: null });
+				await pi.restart();
+				await pi.apply();
+				await pi.restart();
+				assert.deepEqual(await pi.values(), [!expected[0], null], "what is set since stays");
+
+				await pi.restart(V091);
+				assert.deepEqual(await pi.values(SettingsRenamed), expected, "0.9.1 has its own as they were");
+				await pi.restart();
+				await pi.restart(V08);
+				assert.deepEqual(await pi.values(SettingsV3), [!expected[0], null]);
+				await pi.restart(PLUGIN);
+				assert.deepEqual(await pi.values(), [!expected[0], null]);
+				assert.deepEqual([await pi.rows(KIND), await left(pi)], [row, renamed]);
+			}));
+
+	it("change nothing where none was set there", () =>
+		Pi.at(V08, async (pi) => {
+			await from08(pi);
+			const [row, values, renamed] = [await pi.rows(KIND), pi.documents(VALUES), await left(pi)];
+			await pi.apply();
+			assert.deepEqual(await pi.values(), [true, CHAT]);
+			await pi.restart();
+			assert.deepEqual(await pi.values(), [true, CHAT]);
+			assert.deepEqual([await pi.rows(KIND), pi.documents(VALUES), await left(pi)], [row, values, renamed]);
+			assert.deepEqual(marks(pi), []);
+		}));
+
+	for (const how of ["apply", "restart"] as const)
+		it(`come along from an install that began with them, by ${how}`, () =>
+			Pi.at(V091, async (pi) => {
+				await pi.set({ newChats: true, judge: CHAT }, SettingsRenamed);
+				const renamed = await left(pi);
+				assert.deepEqual(await pi.rows(KIND), []);
+				await pi[how](PLUGIN);
+				assert.deepEqual(await pi.values(), [true, CHAT]);
+				assert.equal((await pi.rows(KIND)).length, 1);
+				assert.deepEqual(await left(pi), renamed);
+				await pi.set({ judge: null });
+				await pi.restart();
+				assert.deepEqual(await pi.values(), [true, null]);
+				assert.equal((await pi.rows(KIND)).length, 1);
+			}));
+
+	it("are taken over again where that stopped halfway, before anything can be set", () => {
+		const stopped = "as the test asked";
+		return Pi.at(
+			V08,
+			async (pi) => {
+				await from08(pi);
+				await pi.set({ newChats: false, judge: null }, SettingsRenamed);
+				const [row, renamed, before] = [await pi.rows(KIND), await left(pi), pi.documents(VALUES)];
+				const isHalfway = async () => {
+					assert.notDeepEqual(pi.documents(VALUES), before, "the values are written");
+					assert.deepEqual(marks(pi), [], "and not yet that they are");
+					assert.deepEqual([await pi.rows(KIND), await left(pi)], [row, renamed]);
+				};
+				const first = Promise.withResolvers<void>();
+				await pi.restart(
+					importingWith(async () => {
+						first.resolve();
+						throw new Error(stopped);
+					}),
+				);
+				await first.promise;
+				await isHalfway();
+
+				// The next server makes it again, stops there once more and then makes it whole.
+				const [second, stop] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+				let made = 0;
+				await pi.restart(
+					importingWith(async () => {
+						second.resolve();
+						if (made++ === 0) await stop.promise;
+					}),
+					stopped,
+				);
+				await second.promise;
+				await isHalfway();
+				// Set at this point it would be written over, so it waits.
+				let isSet = false;
+				const setting = pi.set({ newChats: true }).then(() => {
+					isSet = true;
+				});
+				for (let trips = 0; trips < 20; trips++) await isHalfway();
+				assert.equal(isSet, false);
+				stop.reject(new Error(stopped));
+				await setting;
+				assert.deepEqual([made, marks(pi).length], [2, 1]);
+				assert.deepEqual(await pi.values(), [true, null]);
+
+				await pi.restart(PLUGIN, stopped);
+				assert.deepEqual(await pi.values(), [true, null]);
+				assert.deepEqual([await pi.rows(KIND), await left(pi)], [row, renamed]);
+			},
+			stopped,
+		);
+	});
 });
 
 describe("Auto's state from before the rename", () => {

@@ -21,7 +21,7 @@ pi-roam plugin install git:github.com/Lamer217/pi-roam-auto-effort
 That follows the repository. To stay on one version, name its tag:
 
 ```sh
-pi-roam plugin install git:github.com/Lamer217/pi-roam-auto-effort@v0.9.1
+pi-roam plugin install git:github.com/Lamer217/pi-roam-auto-effort@v0.9.2
 ```
 
 Or from npm:
@@ -38,10 +38,10 @@ In Pi Roam the plugin's name is `lamer217.auto-effort`. The code is at [github.c
 
 ### Updating from 0.8 or older
 
-The plugin was named `roam.auto-effort` before 0.9. Remove the old one in the same Apply that adds this one, as the two can't run side by side. Your settings carry over, and every chat keeps its Auto and its level.
+The plugin was named `roam.auto-effort` before 0.9. Remove the old one in the same Apply that adds this one, as the two can't run side by side. **Auto effort** in Settings stays the same row, with what you set there and the roles you gave on it, and every chat keeps its Auto and its level.
 
-- Pi keeps the old settings and shows them as a second **Auto effort** row, marked "A thing". Nothing uses it, and it can't be removed. The plugin's own row is the one with the stars.
-- If you gave someone a role on the old settings themselves, give it to them again on the new ones.
+- To go back to 0.8.0, swap the two the same way. It has the same settings row, with what you changed since. Each chat's Auto is as it was when you updated.
+- If you already ran 0.9.0 or 0.9.1, what you set there is taken over when this version first starts. Those versions made a settings row of their own, which stays in Settings as a second **Auto effort**, marked "A thing". Nothing uses it, and Pi doesn't let anyone remove it. The plugin's own row is the one with the stars.
 - Director 0.8 and other plugins that use Auto look for the old name. Until they are updated, their agents run at the fixed level set for them.
 
 ## Use it
@@ -120,7 +120,7 @@ The tests run pi-ai's real request code against an HTTP and WebSocket server of 
 
 - How a level is set, and why that way: the head of `policy.ts`. What it must never do: `test/route.test.ts`.
 - How the start screen's choice reaches the new chat: the head of `start-screen.tsx`.
-- What an install from before the rename keeps, and how: `before-rename.ts` and `test/before-rename.test.ts`.
+- What an install from before the rename keeps, and how: `before-rename.ts`, `settings-store.ts` and `test/before-rename.test.ts`.
 - Using Auto from another plugin: [`docs/effort-api.md`](docs/effort-api.md).
 - When the installed picker or column changes, `test/rules.test.ts` fails and says how to update `vendor/`.
 - The pictures above: `test/browser/pictures.ts`.

@@ -22,6 +22,7 @@ import {
 import { ConversationKey, ModelChoice, ThinkingLevel } from "@earendil-works/pi-roam/v1/harness";
 import { ModelId, ProviderId } from "@earendil-works/pi-roam/v1/providers";
 import { EffortStatus } from "./api/effort.ts";
+import { before } from "./before-rename.ts";
 import { messages } from "./messages.ts";
 import { autoPlugin } from "./plugin.ts";
 
@@ -83,25 +84,36 @@ export type JudgeChoice = Static<typeof JudgeChoice>;
 /** The judge chosen; `null`: the default one (judges.ts). */
 export const ChosenJudge = union([JudgeChoice, nul()]);
 
-/** The plugin's settings: one thing, in Pi. */
-export const AutoSettings = autoPlugin.thing("settings", {
+/** Version 1 of the settings (0.1). */
+const AutoSettingsV1 = before.thing("settings", {
 	version: 1,
-	state: { newChats: bool(), judge: ChosenJudge },
-	methods: {
-		setNewChats: method(obj({ on: bool() })),
-		setJudge: method(obj({ judge: ChosenJudge })),
-	},
+	state: { newChats: bool() },
+	methods: { setNewChats: method(obj({ on: bool() })) },
 	ticks: {
-		read: { label: messages.message("tickRead"), gives: ["newChats", "judge"], atLeast: viewer },
-		edit: {
-			label: messages.message("tickEdit"),
-			for: "people",
-			gives: ["read", "setNewChats", "setJudge"],
-			atLeast: editor,
-		},
+		read: { label: messages.message("tickRead"), gives: ["newChats"], atLeast: viewer },
+		edit: { label: messages.message("tickEdit"), for: "people", gives: ["read", "setNewChats"], atLeast: editor },
 	},
 	seed: { name: "Auto effort", input: {} },
 });
+
+const ChosenClassifier = union([obj({ provider: ProviderId, model: ModelId }), nul()]);
+
+/** Version 2 (0.2 to 0.6): a judge, always a classifier. */
+const AutoSettingsV2 = AutoSettingsV1.evolve((e) =>
+	e
+		.addState("judge", ChosenClassifier)
+		.addMethod("setJudge", obj({ judge: ChosenClassifier }), nul())
+		.changeTick("read", { gives: ["newChats", "judge"] })
+		.changeTick("edit", { gives: ["read", "setNewChats", "setJudge"] }),
+);
+
+/**
+ * The plugin's settings: one thing, in Pi. Its kind keeps the name from before the rename (before-rename.ts), by which Pi
+ * finds the thing an install has. Under another name Pi makes a second thing and leaves the first as one nobody can use.
+ */
+export const AutoSettings = AutoSettingsV2.evolve((e) =>
+	e.state("judge", ChosenJudge).args("setJudge", obj({ judge: ChosenJudge })),
+);
 
 /**
  * One model provider's models of one type: its names as `ProviderRows` has them. `limited`: Pi gives a plugin this

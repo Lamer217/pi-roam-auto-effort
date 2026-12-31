@@ -9,11 +9,9 @@ import {
 	deny,
 	invalid,
 	isChordError,
-	nul,
 	PI_WORKSPACE,
 	type PiRoamPrincipal,
 	reportError,
-	union,
 	until,
 	untilAborted,
 	type Watchable,
@@ -34,7 +32,6 @@ import {
 import {
 	callerOfPrincipal,
 	givesTo,
-	OneThing,
 	ServerRuntime,
 	Things,
 	thingAs,
@@ -44,17 +41,7 @@ import { nearestDefaults } from "@earendil-works/pi-roam/v1/server/sessions";
 import { AutoSettings, ForWorker, type JudgeChoice, JudgeModels, type JudgeRows, NewChats } from "./contract.ts";
 import { judgeAmong } from "./judges.ts";
 import { messages } from "./messages.ts";
-import { autoPlugin } from "./plugin.ts";
-import { SettingsBefore, SettingsValues, serveSettingsBefore } from "./settings-before.ts";
-
-/** `null` until something is set: what was set before the plugin was renamed counts until then (settings-before.ts). */
-const Stored = autoPlugin.thingValue(AutoSettings, "values", {
-	version: 1,
-	schema: union([SettingsValues, nul()]),
-	empty: null,
-});
-
-const DEFAULTS: SettingsValues = { newChats: false, judge: null };
+import { SettingsImport, Stored, serveSettingsImport, settingsThing } from "./settings-store.ts";
 
 /** The level the start screen shows where the session defaults name no model (`firstOffered`, the providers plugin's). */
 const FIRST_LEVEL = "medium";
@@ -98,29 +85,30 @@ const unfollowed = (error: unknown) =>
 
 /** The plugin's settings as the server reads them. */
 async function settingsOf(ctx: Ctx<PiRoamPrincipal>) {
-	const { thing } = await ctx.get(OneThing, { kind: AutoSettings.name });
-	const one = await until(thing, (id) => id !== "", ctx);
+	const thing = await settingsThing(ctx);
 	const pi = await (await ctx.get(Things, {})).pi({}, ctx);
-	return withTicks(await ctx.get(AutoSettings.contract, { workspace: pi, thing: one }), "read")!;
+	return withTicks(await ctx.get(AutoSettings.contract, { workspace: pi, thing }), "read")!;
 }
 
 export default defineFacet((host) => {
-	serveSettingsBefore(host);
+	serveSettingsImport(host);
 	thingServer(host, AutoSettings, {
 		values: [Stored],
 		implement: ({ thing, workspace, self }) => {
 			const stored = Stored.at(self, thing);
-			const before = self.get(SettingsBefore, {}).stored;
+			const { done } = self.get(SettingsImport, {});
+			self.open(
+				async (context) => {
+					await until(done, Boolean, context);
+				},
+				() => {},
+			);
 			const runtime = self.registry(ServerRuntime);
-			const values = self.derive([stored.value, before], ([now, then]) => now ?? then ?? DEFAULTS);
-			/** Changes what is set, the first time from what was before the rename. */
-			const change = (to: Partial<SettingsValues>, ctx: Parameters<typeof stored.update>[1]) =>
-				stored.update((now) => ({ ...(now ?? before.value ?? DEFAULTS), ...to }), ctx);
 			return {
-				newChats: () => self.derive([values], ([{ newChats }]) => newChats),
-				judge: () => self.derive([values], ([{ judge }]) => judge),
+				newChats: () => self.derive([stored.value], ([{ newChats }]) => newChats),
+				judge: () => self.derive([stored.value], ([{ judge }]) => judge),
 				setNewChats: async ({ on }, ctx) => {
-					await change({ newChats: on }, ctx);
+					await stored.update((now) => ({ ...now, newChats: on }), ctx);
 					return null;
 				},
 				setJudge: async ({ judge }, ctx) => {
@@ -135,7 +123,7 @@ export default defineFacet((host) => {
 						throw invalid("args", `lamer217.auto-effort: ${judge.model} is not offered here`, {
 							message: messages.message("judgeNotOffered"),
 						});
-					await change({ judge }, ctx);
+					await stored.update((now) => ({ ...now, judge }), ctx);
 					return null;
 				},
 			};

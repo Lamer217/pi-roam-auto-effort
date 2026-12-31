@@ -1,3 +1,10 @@
+## [0.9.2]
+
+### Fixed
+
+- Updating from 0.8 or older keeps the **Auto effort** row in Settings, with what you set and the roles you gave on it. No second row marked "A thing" appears, and no role has to be given again. 0.8.0 can be put back in the same way and has the same settings, with what you changed since.
+- If you ran 0.9.0 or 0.9.1, what you set there is taken over once, when this version first starts. If you set nothing there, your settings from 0.8 stay. The row those versions made remains in Settings, marked "A thing": nothing uses it, and Pi doesn't let anyone remove it. Roles given on that row don't count for the plugin's own.
+
 ## [0.9.1]
 
 ### Fixed
@@ -13,7 +20,7 @@
 ### Changed
 
 - The plugin's name is now `lamer217.auto-effort`; before, it was `roam.auto-effort`. Remove the old one in the same Apply that adds this one. The judge model, **Auto for new chats** and Auto in every chat carry over.
-- Pi keeps the old settings as a second **Auto effort** row in Settings, marked "A thing", which nothing uses. A role you gave someone on the old settings themselves is to be given again.
+- The settings moved to a new **Auto effort** row. 0.9.2 goes back to the one from 0.8, so update to that version instead.
 - For other plugins: the contract's names begin with `lamer217.auto-effort` as well, unchanged otherwise. A copy of the older one, such as Director 0.8's, finds no Auto until it is updated, and its agents run at their fixed level (`docs/effort-api.md`).
 
 ## [0.8.0]
